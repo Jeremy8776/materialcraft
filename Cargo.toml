@@ -272,3 +272,8 @@ unset_env = ["MATERIALCRAFT_BUILD_CHANNEL", "MATERIALCRAFT_VERSION", "MATERIALCR
 
 # BEGIN port-kit framework patch
 # END port-kit framework patch
+
+# craft-libs changes MaterialCraft had to prepare for, each with the test that shows it did
+# (craft-libs, docs/versioning.md, "Repin holds").
+[workspace.metadata.craft-libs.lifted-holds]
+artcraft-theme-id = "a_saved_medium_gray_stays_gray_when_artcraft_turns_navy"
