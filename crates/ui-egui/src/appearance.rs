@@ -16,7 +16,10 @@ pub(crate) use graphite::{graph_theme, is_graphite, is_graphite_style};
 
 /// Preserve the IDs already stored in preferences and used by automation.
 const PRO: &str = "craft.pro";
-const ARTCRAFT: &str = "craft.artcraft";
+/// The mid grey that was [`ARTCRAFT`] until craft-libs#9481. Settings saved before that move to it once (`settings.rs`).
+pub(crate) const MEDIUM_GRAY: &str = "craft.pro-medium-gray";
+/// The launcher's navy look since craft-libs#9481, the mid grey before.
+pub(crate) const ARTCRAFT: &str = "craft.artcraft";
 
 /// A built-in theme's id; an id that fails the form check reads as the suite default rather than panicking.
 fn theme(id: &str) -> ThemeId {
@@ -30,10 +33,10 @@ fn app_sizes() -> &'static Arc<AppSizes> {
     &SIZES
 }
 
-/// What MaterialCraft shows where the suite has chosen nothing: the ArtCraft theme in both slots, dark, compact.
+/// What MaterialCraft shows where the suite has chosen nothing: the medium gray theme in both slots, dark, compact.
 pub(crate) fn app_defaults() -> AppDefaults {
     AppDefaults {
-        theme: ThemePair::same(theme(ARTCRAFT)),
+        theme: ThemePair::same(theme(MEDIUM_GRAY)),
         mode: ModeChoice::Dark,
         size: Size::Compact,
         sizes: AppSizes::clone(app_sizes()),
@@ -44,7 +47,7 @@ pub(crate) fn app_defaults() -> AppDefaults {
 impl Brightness {
     fn id(self) -> &'static str {
         match self {
-            Self::Dark => ARTCRAFT,
+            Self::Dark => MEDIUM_GRAY,
             Self::MediumDark | Self::Light => PRO,
         }
     }

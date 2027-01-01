@@ -1004,10 +1004,13 @@ mod tests {
         let node = app.run("graph.node.add", json!({"def": "uniform", "params": {"color_mode": false}})).unwrap()["id"].as_u64().unwrap();
         app.run("view.2d", json!({"node": node})).unwrap();
         app.session.cook();
+        let prefs = app.ui.prefs.clone();
         let mut harness = egui_kittest::Harness::builder()
             .with_size(vec2(900.0, 640.0))
-            .with_context_setup(|ctx| {
+            .with_context_setup(move |ctx| {
                 MaterialCraftApp::install_headless_runtime(ctx, None).expect("runtime");
+                // MaterialCraft's own look, not the suite's default one
+                craft_ui::shell::embed::before_input(ctx, |_| craft_ui::runtime::frame::FrameInput::new(crate::appearance::root_env(&prefs)));
             })
             .build_ui_state(
                 |ui, (app, surround): &mut (MaterialCraftApp, Option<Color32>)| {

@@ -3,15 +3,39 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-use craft_settings::{LegacyFile, SectionError};
+use craft_settings::{DocumentMut, LegacyFile, MigrateError, SectionError};
 use serde::Deserialize;
 
 use crate::UiState;
+use crate::appearance::{ARTCRAFT, MEDIUM_GRAY};
 use crate::theme::Brightness;
 
 impl craft_settings::Settings for UiState {
     const APP_ID: &'static str = "materialcraft";
-    const SCHEMA_VERSION: u32 = 1;
+    /// 2: the mid grey theme has an id of its own ([`medium_gray_has_its_own_id`]). An older version opens such a file
+    /// without writing it, so it can't store the old id for the grey again.
+    const SCHEMA_VERSION: u32 = 2;
+
+    fn migrate(from: u32, doc: &mut DocumentMut) -> Result<(), MigrateError> {
+        if from == 1 {
+            medium_gray_has_its_own_id(doc);
+        }
+        Ok(())
+    }
+}
+
+/// Until craft-libs#9481 the id `craft.artcraft` was the mid grey. It is the launcher's navy look now, so a saved one
+/// becomes the grey's new id and MaterialCraft looks the same. The file's version makes this happen once: an ArtCraft
+/// picked later stays.
+fn medium_gray_has_its_own_id(doc: &mut DocumentMut) {
+    for slot in ["light", "dark"] {
+        let saved = ["prefs", "appearance", "theme", slot].into_iter().try_fold(doc.as_item_mut(), |item, key| item.get_mut(key));
+        if let Some(value) = saved.and_then(|item| item.as_value_mut())
+            && value.as_str() == Some(ARTCRAFT)
+        {
+            *value = MEDIUM_GRAY.into();
+        }
+    }
 }
 
 /// The key eframe stored the whole `UiState` under: an entry of the desktop's RON map, the browser's item name.
@@ -147,6 +171,91 @@ mod tests {
         assert_eq!(report.source, Source::File, "the old file is not imported again");
         assert_eq!(*reopened.get(), saved);
         assert!(files.text(legacy).is_some(), "the old file is never removed");
+    }
+
+    /// A `config.toml` of a version before the mid grey had its own id, with `theme` in its appearance.
+    fn saved_by_an_older_version(theme: &str) -> Arc<MemoryFiles> {
+        let files = Arc::new(MemoryFiles::new());
+        let text = format!("schema_version = 1\n\n[prefs]\nuiScale = 1.25\n\n[prefs.appearance]\nmode = \"dark\"\n{theme}");
+        assert!(craft_settings::SettingsFiles::write(&*files, Path::new("/settings/config.toml"), &text).is_ok(), "memory takes a write");
+        files
+    }
+
+    fn themes(ui: &UiState) -> Option<[String; 2]> {
+        ui.prefs.appearance.theme.as_ref().map(|pair| [&pair.light, &pair.dark].map(|id| id.as_str().to_owned()))
+    }
+
+    /// MaterialCraft before the mid grey had its own id, as far as its settings file goes.
+    #[derive(Clone, Default, PartialEq, serde::Serialize, Deserialize)]
+    #[serde(default)]
+    struct OlderVersion {
+        prefs: serde_json::Map<String, serde_json::Value>,
+    }
+
+    impl craft_settings::Settings for OlderVersion {
+        const APP_ID: &'static str = "materialcraft";
+        const SCHEMA_VERSION: u32 = 1;
+    }
+
+    /// Opens the settings in an older version, picks the grey by the id it has there and saves.
+    fn an_older_version_picks_the_gray(files: &Arc<MemoryFiles>) {
+        let options = OpenOptions::new(Location::Dir(PathBuf::from("/settings"))).files(files.clone());
+        let (mut store, _) = SettingsStore::<OlderVersion>::open_with(options);
+        store.update(|old| {
+            old.prefs.insert("appearance".to_owned(), serde_json::json!({ "theme": { "light": ARTCRAFT, "dark": ARTCRAFT } }));
+        });
+        assert!(store.flush().is_err(), "an older version must not write a file of the new one");
+    }
+
+    /// The id `craft.artcraft` is navy since craft-libs#9481, whose repin hold `artcraft-theme-id` names this test.
+    #[test]
+    fn a_saved_medium_gray_stays_gray_when_artcraft_turns_navy() {
+        let no_legacy = Path::new("/none");
+        // Inline and as a table, in both slots and in one.
+        let forms = [
+            (format!("theme = {{ light = \"{ARTCRAFT}\", dark = \"{ARTCRAFT}\" }}\n"), [MEDIUM_GRAY, MEDIUM_GRAY]),
+            (format!("\n[prefs.appearance.theme]\nlight = \"craft.pro\"\ndark = \"{ARTCRAFT}\"\n"), ["craft.pro", MEDIUM_GRAY]),
+        ];
+        for (saved, expected) in forms {
+            let files = saved_by_an_older_version(&saved);
+            let (mut store, _) = open(&files, no_legacy);
+            assert_eq!(themes(store.get()), Some(expected.map(str::to_owned)), "{saved}");
+            assert_eq!(store.get().prefs.ui_scale, 1.25, "the other settings stay");
+            store.update(|ui| ui.prefs.ui_scale = 1.5);
+            store.flush().expect("memory takes a write");
+            an_older_version_picks_the_gray(&files);
+            let (store, _) = open(&files, no_legacy);
+            assert_eq!(themes(store.get()), Some(expected.map(str::to_owned)), "{saved}: after an older version");
+            assert_eq!(store.get().prefs.ui_scale, 1.5, "{saved}: after an older version");
+        }
+
+        // Dark, the default, is a neutral grey, both unsaved and saved by the older version.
+        let dark = craft_theme::ThemeId::parse(MEDIUM_GRAY).expect("an id");
+        assert_eq!(crate::appearance::app_defaults().theme.dark, dark);
+        let gray = craft_theme::builtins().iter().find(|theme| theme.id == dark).expect("the grey is a built-in theme");
+        let appearance = craft_theme::Appearance {
+            mode: craft_theme::Mode::Dark,
+            contrast: craft_theme::Contrast::Standard,
+            size: craft_theme::Size::Compact,
+            text_size: Default::default(),
+            reduced_motion: false,
+        };
+        let [r, g, b, _] = craft_theme::resolve(gray, appearance, None).tokens.color(craft_theme::ColorToken::SurfacePanel).0;
+        assert!(r == g && g == b, "the panel has a hue: {r} {g} {b}");
+
+        // ArtCraft picked after the move is the navy look, and stays after restarts.
+        let files = saved_by_an_older_version(&format!("theme = {{ light = \"{ARTCRAFT}\", dark = \"{ARTCRAFT}\" }}\n"));
+        let (mut store, _) = open(&files, no_legacy);
+        let navy = craft_theme::ThemePair::same(craft_theme::ThemeId::parse(ARTCRAFT).expect("an id"));
+        store.update(|ui| ui.prefs.appearance.theme = Some(navy));
+        store.flush().expect("memory takes a write");
+        for _ in 0..2 {
+            an_older_version_picks_the_gray(&files);
+            let (mut store, _) = open(&files, no_legacy);
+            assert_eq!(themes(store.get()), Some([ARTCRAFT; 2].map(str::to_owned)));
+            store.update(|ui| ui.prefs.ui_scale += 0.25);
+            store.flush().expect("memory takes a write");
+        }
     }
 
     #[test]
